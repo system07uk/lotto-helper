@@ -1,0 +1,24 @@
+# 실행 파일과 빌드 산출물 (exe는 GitHub Releases에 따로 올린다)
+*.exe
+dist/
+build/
+*.spec
+
+# 개인 자료: 구매 영수증 사진, 번호 관리 엑셀, 산출 기록, 개인 설정
+00_test data/
+*.xlsx
+lotto_records.csv
+lotto_settings.json
+
+# 내 PC 전용 설정
+.claude/
+.vscode/
+
+# 파이썬 부산물
+__pycache__/
+*.pyc
+venv/
+.venv/
+
+# Office 임시 파일
+~$*
