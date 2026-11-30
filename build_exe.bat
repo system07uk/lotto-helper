@@ -40,6 +40,7 @@ echo [2/3] Building LottoHelper.exe (this can take 5-15 minutes)...
  --runtime-tmpdir "%TMP_DIR%" ^
  --add-data "%~dp0lotto_app.py;." ^
  --add-data "%~dp0lotto_data.py;." ^
+ --add-data "%~dp0lotto_phone.py;." ^
  --add-data "%~dp0lotto_helper.png;." ^
  --icon "%~dp0lotto_helper.ico" ^
  --collect-all streamlit ^

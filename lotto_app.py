@@ -9,12 +9,14 @@ import json
 import math
 import os
 import random
+from urllib.parse import urlparse
 
 import altair as alt
 import pandas as pd
 import streamlit as st
 
 import lotto_data
+import lotto_phone
 
 # 브라우저 탭 아이콘: 소스 옆(또는 exe 번들 안)의 lotto_helper.png, 없으면 클로버.
 # 파일 경로를 그대로 넘기면 Streamlit이 임시 주소로 바꿨다가 곧 지워 아이콘이 사라지므로
@@ -169,6 +171,56 @@ def style_chart(chart):
                             labelColor=INK_MUTED, titleColor=INK_MUTED,
                             labelFontSize=11, titleFontSize=12))
 
+
+# ---------------------------------------------------------------- 핸드폰 입력 화면
+
+@st.cache_resource
+def _phone_hub():
+    """PC 화면과 핸드폰 화면이 함께 쓰는 보관함 (프로그램이 켜져 있는 동안 하나)."""
+    return lotto_phone.Hub()
+
+
+def _phone_page(hub):
+    """핸드폰 전용 화면: 영수증 사진을 올리면 PC가 QR을 읽어 PC 화면으로 넘긴다."""
+    st.subheader("🎫 로또 영수증 보내기")
+    st.caption("아래 버튼을 눌러 영수증을 찍거나 찍어 둔 사진을 고르세요. "
+               "오른쪽 위 QR이 선명하게 나오면 됩니다. 여러 장을 한꺼번에 골라도 됩니다.")
+    files = st.file_uploader("영수증 사진", type=["jpg", "jpeg", "png"],
+                             accept_multiple_files=True, key="phone_upload",
+                             label_visibility="collapsed")
+    done = st.session_state.setdefault("_phone_done", {})
+    for f in files or []:
+        if f.file_id in done:
+            continue
+        try:
+            draw_no, games = lotto_data.read_ticket_image(f)
+            hub.push(draw_no, games)
+            done[f.file_id] = ("ok", draw_no, games)
+        except (RuntimeError, ValueError) as e:
+            done[f.file_id] = ("err", str(e), None)
+        except Exception as e:
+            done[f.file_id] = ("err", f"사진을 읽지 못했습니다: {e}", None)
+    for f in files or []:
+        kind, a, games = done[f.file_id]
+        if kind == "ok":
+            st.success(f"{a}회 {len(games)}게임을 PC로 보냈습니다.")
+            st.markdown("".join(f'<div style="white-space:nowrap;">{balls_html(g, size=30)}</div>'
+                                for g in games), unsafe_allow_html=True)
+        else:
+            st.error(a)
+    if not files:
+        st.info("사진을 보내면 PC 화면의 '읽은 게임'에 바로 나타납니다.")
+
+
+_phone_token = st.query_params.get("phone")
+if _phone_token is not None or not lotto_phone.is_local_client(st.context.ip_address):
+    # 다른 기기에서는 PC 화면의 QR에 든 암호가 맞을 때만, 그것도 이 화면만 열어 준다.
+    if _phone_hub().check(_phone_token):
+        _phone_page(_phone_hub())
+    else:
+        st.error("이 주소로는 열 수 없습니다. PC 화면의 QR을 다시 찍어 주세요. "
+                 "(프로그램을 다시 켜면 QR이 바뀝니다)")
+    st.stop()
 
 # ---------------------------------------------------------------- 데이터 로드
 
@@ -398,6 +450,25 @@ elif page == PAGE_GEN:
         # ---- 1단: 번호 넣기 ----
         with col_in:
             st.markdown("**1. 구매 번호 넣기**")
+
+            # 핸드폰이 보낸 영수증이 있으면 먼저 반영한다 (아래 입력 칸을 그리기 전에)
+            hub = _phone_hub()
+            st.session_state.setdefault("_phone_seq", hub.seq)
+            phone_items = hub.since(st.session_state._phone_seq)
+            if phone_items:
+                st.session_state._phone_seq = phone_items[-1][0]
+                old_games, _ = lotto_data.parse_games_text(
+                    st.session_state.settings["bought_text"])
+                merged, m_draw, _ = lotto_phone.merge_games(
+                    old_games, st.session_state.settings["bought_draw"], phone_items)
+                text = lotto_data.games_to_text(merged)
+                st.session_state.settings["bought_text"] = text
+                st.session_state.settings["bought_draw"] = m_draw
+                st.session_state["bought_text"] = text
+                st.session_state.pop("_bought_saved", None)
+                st.session_state._bought_msg = (
+                    "ok", f"핸드폰에서 {m_draw}회 영수증을 받았습니다. (모두 {len(merged)}게임)")
+
             up = st.file_uploader("영수증 사진에서 QR로 읽기 (jpg / png)",
                                   type=["jpg", "jpeg", "png"], key="bought_upload")
             if up is not None:
@@ -422,6 +493,53 @@ elif page == PAGE_GEN:
             bmsg = st.session_state.get("_bought_msg")
             if bmsg:
                 (st.success if bmsg[0] == "ok" else st.error)(bmsg[1])
+
+            # ---- 핸드폰으로 찍어서 넣기: 접속용 QR을 보여 주고, 들어오면 화면을 새로 그린다 ----
+            if st.toggle("📱 핸드폰으로 찍어서 넣기", key="phone_on"):
+                port = urlparse(st.context.url or "").port or st.get_option("server.port")
+                addrs = lotto_phone.lan_addresses()
+                if not addrs:
+                    st.warning("이 PC의 내부 주소를 찾지 못했습니다. 와이파이나 랜선 연결을 확인해주세요.")
+                else:
+                    ip = addrs[0]
+                    if len(addrs) > 1:
+                        ip = st.selectbox("PC 주소 (핸드폰에서 안 열리면 다른 주소로)", addrs,
+                                          key="phone_ip")
+                    phone_url = f"http://{ip}:{port}/?phone={hub.token}"
+                    q_col, t_col = st.columns([2, 3])
+                    q_col.image(lotto_phone.qr_png(phone_url), width=170)
+                    t_col.markdown(
+                        "1. 핸드폰을 PC와 **같은 와이파이**에 연결\n"
+                        "2. 핸드폰 카메라로 이 QR 찍기\n"
+                        "3. 열린 화면에서 영수증 찍기")
+                    st.caption("보낸 번호는 여기에 바로 들어옵니다. QR은 프로그램을 켤 때마다 바뀌며, "
+                               "이 QR 없이는 다른 기기에서 프로그램을 열 수 없습니다.")
+
+                    if lotto_phone.IS_WINDOWS:
+                        fw = lotto_phone.firewall_status(port)
+                        if fw == "ok":
+                            st.caption("🛡️ Windows 방화벽: 허용 규칙이 들어 있습니다.")
+                            if st.button("허용 규칙 지우기", key="btn_fw_remove"):
+                                lotto_phone.firewall_remove()
+                                st.rerun()
+                        else:
+                            st.caption(
+                                "핸드폰에서 화면이 열리지 않으면 Windows 방화벽이 막고 있는 것입니다. "
+                                "아래 버튼을 누르고 승인 창에서 '예'를 누르면, 같은 네트워크의 기기가 "
+                                f"이 프로그램(포트 {port})에만 접속할 수 있게 됩니다."
+                                + (" (프로그램 위치나 포트가 바뀌어 다시 허용해야 합니다)"
+                                   if fw == "stale" else ""))
+                            if st.button("🛡️ 방화벽에서 허용하기", key="btn_fw_allow"):
+                                if lotto_phone.firewall_allow(port):
+                                    st.rerun()
+                                st.warning("허용하지 못했습니다. 승인 창에서 '예'를 눌러야 합니다.")
+
+                    @st.fragment(run_every=2)
+                    def _phone_watch():
+                        if _phone_hub().seq > st.session_state.get("_phone_seq", 0):
+                            st.rerun()
+
+                    _phone_watch()
 
             def _bought_text_changed():
                 persist("bought_text")

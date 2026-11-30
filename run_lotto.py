@@ -11,9 +11,11 @@ import os
 import sys
 
 # PyInstaller 의존성 분석용 명시 임포트
-# (lotto_app.py/lotto_data.py는 --add-data로 들어가 분석 대상이 아니므로,
+# (lotto_app.py/lotto_data.py/lotto_phone.py는 --add-data로 들어가 분석 대상이 아니므로,
 #  이들이 쓰는 라이브러리를 여기서 임포트해 번들에 포함시킨다)
+import ctypes.wintypes  # noqa: F401  (방화벽 허용 버튼)
 import altair          # noqa: F401
+import numpy           # noqa: F401  (접속용 QR 그리기)
 import openpyxl        # noqa: F401
 import pandas          # noqa: F401
 import requests        # noqa: F401
